@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双声道播放器</title>
+<style>
+:root{--bg:#14191b;--panel:#1c2326;--line:#323c40;--text:#e8eceb;--dim:#9aa7a8;--L:#5cc8b0;--R:#f0a35e}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:24px 16px;
+  max-width:1200px;margin-inline:auto;background:var(--bg);color:var(--text);font:15px/1.5 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+html{background:var(--bg);color-scheme:dark}
+.track{--c:var(--L);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.track[data-side="1"]{--c:var(--R)}
+.track.over{border-color:var(--c)}
+.head,.foot,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.side{font-weight:700;color:var(--c);white-space:nowrap}
+.name{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+.wave{position:relative;height:150px;margin:12px 0 6px;border-radius:6px;background:var(--bg);overflow:hidden;touch-action:none}
+.ready .wave{cursor:pointer}
+.wave canvas{position:absolute;inset:0;width:100%;height:100%}
+.muted .wave canvas{opacity:.35}
+.head2{position:absolute;top:0;bottom:0;left:0;width:2px;background:var(--text);pointer-events:none}
+.hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:0 12px;color:var(--dim);pointer-events:none}
+input[type=range]{width:100%;height:24px;margin:0;accent-color:var(--c);cursor:pointer}
+.sub{min-height:1.6em;margin:0 0 4px;text-align:center;font-size:21px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+.sub.err{color:var(--dim);font-size:15px}
+.foot input.vol{width:130px}
+.pct{min-width:3.2em;font-variant-numeric:tabular-nums;color:var(--dim)}
+.time{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--dim)}
+.time b{color:var(--text);font-weight:600}
+button{font:inherit;color:var(--text);background:#2a3438;border:1px solid var(--line);border-radius:7px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){background:#354247}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:#7c3036;border-color:#a8474f}
+button.main{background:var(--text);color:#14191b;border-color:var(--text);font-weight:700;padding:9px 26px;min-width:132px}
+button.main:hover:not(:disabled){background:#fff}
+:focus-visible{outline:2px solid #8ab8ff;outline-offset:2px}
+.bar{justify-content:center}
+label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.keys{text-align:center;color:var(--dim);font-size:13px;margin:0}
+</style>
+</head>
+<body>
+<section class="track" data-side="0" aria-label="左声道"></section>
+<section class="track" data-side="1" aria-label="右声道"></section>
+<div class="bar">
+  <button class="main" id="both" disabled>一起播放</button>
+  <button id="home" disabled>都回到开头</button>
+  <button id="muteAll" aria-pressed="false">全部静音</button>
+  <button id="swap" disabled>左右对调</button>
+  <label><input type="checkbox" id="link"> 两条进度一起动</label>
+</div>
+<p class="keys">空格：一起播放 / 全部暂停　　1、2：单独播放左 / 右　　进度条上按 ← →：前后 1 秒</p>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let ctx,merger;
+function audio(){            // 第一次用到时才建立；两条声音共用同一个时钟，所以一起播放时严格同步
+  if(!ctx){
+    ctx=new AudioContext({sampleRate:48000});
+    merger=ctx.createChannelMerger(2); merger.connect(ctx.destination);
+    T.forEach(t=>{t.gain=ctx.createGain(); t.gain.gain.value=level(t); t.gain.connect(merger,0,t.side)});
+  }
+  return ctx;
+}
+const fmt=s=>{const d=Math.floor(s*10+1e-6),m=Math.floor(d/600);return m+':'+String(Math.floor(d/10)%60).padStart(2,'0')+'.'+d%10};
+
+const T=[...document.querySelectorAll('.track')].map((el,side)=>{
+  const cn=side?'右':'左';
+  el.innerHTML=`<div class="head"><span class="side">${cn}声道</span><span class="name">未选择</span><button class="subHide" aria-pressed="false" hidden>隐藏字幕</button><button class="subPick">选择字幕</button><button class="pick">选择文件</button><input class="fa" type="file" accept="audio/*,video/*" hidden><input class="fs" type="file" accept=".srt,.vtt,.ass,.ssa" hidden></div>
+  <div class="wave"><canvas></canvas><div class="head2" hidden></div><div class="hint">点“选择文件”，或把音频、视频、字幕拖到这里</div></div>
+  <p class="sub" hidden></p>
+  <input class="seek" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="${cn}声道进度">
+  <div class="foot"><button class="play" disabled>单独播放</button><button class="mute" aria-pressed="false">静音</button><label>音量 <input class="vol" type="range" min="0" max="200" step="5" value="100" aria-label="${cn}声道音量"></label><span class="pct">100%</span><span class="time"><b>0:00.0</b> / <span>0:00.0</span></span></div>`;
+  const q=s=>el.querySelector(s);
+  return {side,el,file:q('.fa'),subFile:q('.fs'),subPick:q('.subPick'),subHide:q('.subHide'),subEl:q('.sub'),vol:q('.vol'),pct:q('.pct'),pick:q('.pick'),nameEl:q('.name'),wave:q('.wave'),cv:q('canvas'),line:q('.head2'),hint:q('.hint'),
+    range:q('.seek'),playB:q('.play'),muteB:q('.mute'),cur:q('.time b'),tot:q('.time span'),
+    buf:null,peaks:null,name:'',pos:0,playing:false,muted:false,volume:1,subs:null,subName:'',subMsg:'',subOff:false,src:null,t0:0,drag:null,job:0};
+});
+
+/* ---------- 播放 ---------- */
+const now=t=>t.playing?Math.min(t.buf.duration,Math.max(t.pos,t.pos+ctx.currentTime-t.t0)):t.pos;
+function halt(t){
+  if(!t.playing)return;
+  t.pos=now(t); t.playing=false; t.src.onended=null; t.src.stop(); t.src.disconnect(); t.src=null;
+}
+async function start(list){
+  list=list.filter(t=>t.buf&&!t.playing); if(!list.length)return;
+  audio(); if(ctx.state!=='running')await ctx.resume();
+  const at=ctx.currentTime+.04;
+  for(const t of list){
+    if(t.playing||!t.buf)continue;
+    if(t.pos>=t.buf.duration-.02)t.pos=0;
+    const s=ctx.createBufferSource(); s.buffer=t.buf; s.connect(t.gain);
+    s.onended=()=>{t.playing=false;t.src=null;t.pos=t.buf.duration;ui()};
+    s.start(at,t.pos); t.src=s; t.t0=at; t.playing=true;
+  }
+  ui();
+}
+function seek(t,sec){
+  const g=$('link').checked?T.filter(x=>x.buf):[t], was=g.filter(x=>x.playing);
+  g.forEach(x=>{halt(x);x.pos=Math.min(Math.max(0,sec),x.buf.duration)});
+  start(was.filter(x=>x.pos<x.buf.duration-.02)); ui();
+}
+const toggle=t=>{if(!t.buf)return; if(t.playing){halt(t);ui()}else start([t])};
+function toggleBoth(){
+  const l=T.filter(t=>t.buf); if(!l.length)return;
+  if(l.every(t=>t.playing)){l.forEach(halt);ui()}else start(l);
+}
+const level=t=>t.muted?0:t.volume;
+const applyLevel=t=>{if(ctx)t.gain.gain.setTargetAtTime(level(t),ctx.currentTime,.008);ui()};
+function mute(t,v){t.muted=v;applyLevel(t)}
+function volume(t,v){t.volume=v;applyLevel(t)}
+
+/* ---------- 载入 ---------- */
+async function load(t,file){
+  if(!file)return;
+  const job=++t.job; halt(t); t.buf=t.peaks=null; t.pos=0; t.name=file.name; t.hint.textContent='正在读取，长文件要等几秒…'; ui(); draw(t);
+  try{
+    const d=await audio().decodeAudioData(await file.arrayBuffer());
+    if(job!==t.job)return;
+    let b=d;
+    if(d.numberOfChannels>1){                      // 立体声文件先合成一路，再送到所选的那一边
+      b=ctx.createBuffer(1,d.length,d.sampleRate); const o=b.getChannelData(0),n=d.numberOfChannels;
+      for(let c=0;c<n;c++){const x=d.getChannelData(c);for(let i=0;i<x.length;i++)o[i]+=x[i]/n}
+    }
+    const x=b.getChannelData(0),N=Math.min(6000,x.length),p=new Float32Array(N);
+    for(let k=0;k<N;k++){let m=0;for(let i=Math.floor(k*x.length/N),e=Math.floor((k+1)*x.length/N);i<e;i++){const a=Math.abs(x[i]);if(a>m)m=a}p[k]=m}
+    t.buf=b; t.peaks=p;
+  }catch(e){
+    if(job!==t.job)return;
+    console.warn(e); t.name=''; t.hint.textContent=`“${file.name}”打不开，请换成 mp3、wav、m4a、flac 或 mp4`;
+  }
+  ui(); draw(t);
+}
+const isSub=f=>/\.(srt|vtt|ass|ssa)$/i.test(f.name);
+function decodeText(buf){
+  const b=new Uint8Array(buf);
+  if(b[0]===0xFF&&b[1]===0xFE)return new TextDecoder('utf-16le').decode(b);
+  if(b[0]===0xFE&&b[1]===0xFF)return new TextDecoder('utf-16be').decode(b);
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return new TextDecoder('gb18030').decode(b)}
+}
+const sec=x=>x.trim().replace(',','.').split(':').reduce((a,v)=>a*60+ +v,0);
+const clean=x=>x.replace(/\{[^}]*\}|<[^>]*>/g,'').replace(/\\[Nn]/g,'\n').replace(/\\h/g,' ').trim();
+function parseSub(text){
+  const L=text.replace(/\r\n?/g,'\n').split('\n'),out=[],arrow=/^\s*((?:\d+:)?\d+:\d+(?:[.,]\d+)?)\s*-->\s*((?:\d+:)?\d+:\d+(?:[.,]\d+)?)/;
+  for(let i=0;i<L.length;i++){
+    let m;
+    if(/^Dialogue:/i.test(L[i])){const c=L[i].slice(9).split(',');out.push({s:sec(c[1]),e:sec(c[2]),x:clean(c.slice(9).join(','))})}
+    else if(m=arrow.exec(L[i])){
+      const x=[]; while(i+1<L.length&&L[i+1].trim()&&!arrow.test(L[i+1]))x.push(L[++i]);
+      if(i+1<L.length&&arrow.test(L[i+1])&&/^\s*\d+\s*$/.test(x.at(-1)||''))x.pop();     // 两条之间没有空行时，去掉混进来的序号
+      out.push({s:sec(m[1]),e:sec(m[2]),x:clean(x.join('\n'))});
+    }
+  }
+  return out.filter(c=>c.x&&c.e>c.s).sort((a,b)=>a.s-b.s);
+}
+async function loadSub(t,file){
+  if(!file)return;
+  const job=t.subJob=(t.subJob||0)+1; let c=[];
+  try{c=parseSub(decodeText(await file.arrayBuffer()))}catch(e){console.warn(e)}
+  if(job!==t.subJob)return;
+  t.subs=c.length?c:null; t.subName=c.length?file.name:''; t.subOff=false; t.subMsg=c.length?'':`“${file.name}”里没有读到带时间的字幕`; ui();
+}
+function take(t,files){const f=[...files];load(t,f.find(x=>!isSub(x)));loadSub(t,f.find(isSub))}
+function swap(){
+  if(T.some(t=>t.loading))return;
+  const on=T.map(t=>t.playing); T.forEach(halt);
+  const [a,b]=T; for(const k of ['buf','peaks','name','pos','subs','subName','subMsg','subOff'])[a[k],b[k]]=[b[k],a[k]];
+  T.forEach(t=>{if(!t.buf)t.hint.textContent='点“选择文件”，或把音频、视频、字幕拖到这里'});
+  start(T.filter((t,i)=>on[1-i])); ui(); T.forEach(draw);
+}
+
+/* ---------- 画面 ---------- */
+function draw(t){
+  const r=devicePixelRatio||1,w=Math.round(t.cv.clientWidth*r),h=Math.round(t.cv.clientHeight*r),g=t.cv.getContext('2d');
+  t.cv.width=w; t.cv.height=h; if(!t.peaks)return;
+  let top=0; for(const v of t.peaks)if(v>top)top=v;
+  g.fillStyle=getComputedStyle(t.el).getPropertyValue('--c');
+  const n=t.peaks.length;
+  for(let i=0;i<w;i++){
+    let m=0; for(let k=Math.floor(i*n/w),e=Math.max(k+1,Math.floor((i+1)*n/w));k<e;k++)if(t.peaks[k]>m)m=t.peaks[k];
+    const y=Math.max(r,m/(top||1)*h*.92); g.fillRect(i,(h-y)/2,1,y);
+  }
+}
+function place(t){
+  const s=t.drag??now(t);
+  const x=t.subs?t.subs.filter(c=>c.s<=s&&s<c.e).map(c=>c.x).join('\n'):t.subMsg;
+  if(t.subEl.textContent!==x)t.subEl.textContent=x;
+  if(!t.buf)return;
+  const d=t.buf.duration;
+  t.line.style.transform=`translateX(${Math.min(s/d*t.wave.clientWidth,t.wave.clientWidth-2)}px)`;
+  t.cur.textContent=fmt(s); t.range.value=s;
+}
+function ui(){
+  for(const t of T){
+    const ok=!!t.buf; t.loading=!!t.name&&!ok;
+    t.el.classList.toggle('ready',ok); t.el.classList.toggle('muted',t.muted);
+    t.nameEl.textContent=t.name||'未选择'; t.nameEl.title=t.name;
+    t.line.hidden=!ok; t.hint.hidden=ok; t.range.disabled=t.playB.disabled=!ok;
+    t.range.max=ok?t.buf.duration:0; t.tot.textContent=fmt(ok?t.buf.duration:0); if(!ok)t.cur.textContent=fmt(0);
+    t.playB.textContent=t.playing?'暂停':'单独播放';
+    t.muteB.textContent=t.muted?'取消静音':'静音'; t.muteB.setAttribute('aria-pressed',t.muted);
+    t.vol.value=Math.round(t.volume*100); t.pct.textContent=Math.round(t.volume*100)+'%';
+    t.subHide.hidden=!t.subs; t.subHide.textContent=t.subOff?'显示字幕':'隐藏字幕'; t.subHide.setAttribute('aria-pressed',t.subOff);
+    t.subPick.textContent=t.subs?'更换字幕':'选择字幕'; t.subPick.title=t.subName;
+    t.subEl.hidden=t.subs?t.subOff:!t.subMsg; t.subEl.classList.toggle('err',!t.subs);
+    place(t);
+  }
+  const l=T.filter(t=>t.buf),all=T.every(t=>t.muted);
+  $('both').disabled=$('home').disabled=!l.length; $('swap').disabled=!l.length||T.some(t=>t.loading);
+  $('both').textContent=l.length&&l.every(t=>t.playing)?'全部暂停':'一起播放';
+  $('muteAll').textContent=all?'全部取消静音':'全部静音'; $('muteAll').setAttribute('aria-pressed',all);
+}
+(function loop(){T.forEach(t=>{if(t.playing)place(t)});requestAnimationFrame(loop)})();
+
+/* ---------- 操作 ---------- */
+for(const t of T){
+  t.pick.onclick=()=>t.file.click();
+  t.file.onchange=()=>{load(t,t.file.files[0]);t.file.value=''};
+  t.subPick.onclick=()=>t.subFile.click();
+  t.subFile.onchange=()=>{loadSub(t,t.subFile.files[0]);t.subFile.value=''};
+  t.subHide.onclick=()=>{t.subOff=!t.subOff;ui()};
+  t.vol.oninput=()=>volume(t,t.vol.value/100);
+  t.playB.onclick=()=>toggle(t);
+  t.muteB.onclick=()=>mute(t,!t.muted);
+  const show=s=>{(($('link').checked)?T:[t]).forEach(x=>{if(x.buf){x.drag=s===null?null:Math.min(s,x.buf.duration);place(x)}})};
+  const done=()=>{if(t.drag===null)return;const s=t.drag;show(null);seek(t,s)};     // 拖动时先只移动指针，松手才跳转
+  t.range.oninput=()=>show(+t.range.value);
+  t.range.onchange=done;
+  t.range.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();seek(t,now(t)+d)}};
+  const at=e=>{const r=t.wave.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*t.buf.duration};
+  t.wave.onpointerdown=e=>{if(t.buf&&e.button===0){t.wave.setPointerCapture(e.pointerId);show(at(e))}};
+  t.wave.onpointermove=e=>{if(t.buf&&t.drag!==null&&t.wave.hasPointerCapture(e.pointerId))show(at(e))};
+  t.wave.onpointerup=done; t.wave.onpointercancel=()=>show(null);
+  t.el.ondragover=()=>t.el.classList.add('over');
+  t.el.ondragleave=e=>{if(!t.el.contains(e.relatedTarget))t.el.classList.remove('over')};
+  t.el.ondrop=e=>{t.el.classList.remove('over');take(t,e.dataTransfer.files)};
+}
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>e.preventDefault());
+$('both').onclick=toggleBoth;
+$('home').onclick=()=>{const on=T.filter(t=>t.playing);T.forEach(t=>{halt(t);t.pos=0});start(on);ui()};
+$('muteAll').onclick=()=>{const v=!T.every(t=>t.muted);T.forEach(t=>mute(t,v))};
+$('swap').onclick=swap;
+addEventListener('keydown',e=>{
+  if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(e.key===' '){const f=document.activeElement;if(f.matches('button:focus-visible,[type=checkbox]:focus-visible'))return;e.preventDefault();toggleBoth()}
+  else if(e.key==='1'||e.key==='2')toggle(T[e.key-1]);
+});
+new ResizeObserver(()=>T.forEach(t=>{draw(t);place(t)})).observe(document.body);
+ui();
+</script>
+</body>
+</html>

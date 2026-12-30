@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "old-voice-restore"
+description = "Restore a speaker's own voice from old, distorted or very noisy recordings, with subtitles and checks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+keywords = ["speech-enhancement", "audio-restoration", "denoising", "subtitles", "dialect"]
+dynamic = ["version"]
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "soundfile>=0.12",
+  "torch>=2.4",
+  "torchaudio>=2.4",
+  "transformers>=4.46",
+  "einops>=0.7",
+  "omegaconf>=2.3",
+  "pypinyin>=0.50",
+  "huggingface_hub>=0.26",
+]
+
+[project.optional-dependencies]
+asr = ["qwen-asr==0.0.6"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+vrestore = "voice_restore.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "voice_restore.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+voice_restore = ["compare_player.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["models: needs the downloaded models and a GPU"]
+addopts = "-m 'not models'"
+
+[tool.ruff]
+line-length = 200
+
+[tool.ruff.lint]
+ignore = ["E731"]  # short local lambdas are fine here
