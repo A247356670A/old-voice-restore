@@ -18,7 +18,7 @@ Made for storytelling and folk performances, oral history, dialect interviews, o
 Python 3.10+, [ffmpeg](https://ffmpeg.org) and git; an NVIDIA GPU is recommended.
 
 ```bash
-git clone <this repository>
+git clone https://github.com/A247356670A/old-voice-restore.git
 cd old-voice-restore
 python -m venv .venv
 source .venv/bin/activate         # Windows: .venv\Scripts\activate

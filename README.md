@@ -18,7 +18,7 @@
 需要 Python 3.10 以上、[ffmpeg](https://ffmpeg.org)、git，建议有 NVIDIA 显卡（没有也能用，见下文）。
 
 ```bash
-git clone <本仓库的地址>
+git clone https://github.com/A247356670A/old-voice-restore.git
 cd old-voice-restore
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
