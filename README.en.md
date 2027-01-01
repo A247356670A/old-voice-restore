@@ -90,6 +90,14 @@ A clean synthetic Chinese voice (44 s) was damaged on purpose and restored in on
 This is steady pink noise and a synthetic voice; crowds and echo are harder. Test your own material with
 `python tools/noise_bench.py clean.wav --text "what is said" --noise crowd.wav`.
 
+**A real failure**
+
+One old web recording (quiet pauses, nothing above 3.5 kHz) came out clear but with about 60 % of its sounds changed into
+other words, while three other recordings of the same speaker were fine (7-18 %). Controlled tests show that missing high
+frequencies are harmless; what cannot be repaired is phonetic detail destroyed by **very low bit-rate compression, strong
+reverberation or excessive noise reduction**. The program does **not** detect this yet: compare a few sentences with the
+original before you rely on the result. Details: [why some recordings fail](docs/limits.md) (in Chinese).
+
 So far everything has been tested with Chinese speech only.
 
 ## Limits
