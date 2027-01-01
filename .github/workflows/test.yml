@@ -1,8 +1,25 @@
 name: test
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
+concurrency:  # a newer push makes the older run pointless
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  lint:  # on its own, so that a style complaint never hides whether the program works
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install "ruff>=0.6"
+      - run: ruff check .
+
   test:
     strategy:
       fail-fast: false
@@ -10,16 +27,23 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.12"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: ffmpeg
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y ffmpeg; else choco install ffmpeg -y --no-progress; fi
+      - name: ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |  # slow mirrors once took 7 minutes: give up on a stalled connection and try again
+          opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          sudo apt-get $opts update
+          sudo apt-get $opts install -y --no-install-recommends ffmpeg
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        run: choco install ffmpeg -y --no-progress
       - run: pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e .[dev]
-      - run: ruff check .
       - run: pytest
